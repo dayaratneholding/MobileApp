@@ -376,6 +376,10 @@ export async function listEmployeeGatePasses(query: {
   };
 }
 
+export async function listCompanyGatePasses(): Promise<EmployeeGatePass[]> {
+  return parseEmployeeGatePassPage(await getHcmJson<unknown>('/EGatePass')).items;
+}
+
 export const GatePassApprovalRole = {
   HOD: 1,
   Admin: 2,

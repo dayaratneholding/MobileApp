@@ -13,6 +13,70 @@ export function isGatePassNoticeGroup(name?: string | null): boolean {
   return value === 'gate pass confirm' || value === 'gate pass approve';
 }
 
+type GatePassNoticePass = {
+  employeeLabel: string;
+  departureTime: string;
+  reason: string;
+  status: number | null;
+  confirmedBy: string;
+  approvedBy: string;
+};
+
+function noticeLine(body: string, label: string): string {
+  const match = body.match(new RegExp(`^${label}:\\s*(.*)$`, 'im'));
+  return (match?.[1] ?? '').trim().toLowerCase();
+}
+
+function named(value: string): boolean {
+  const text = value.trim();
+  return text.length > 0 && text !== '—' && text !== '0';
+}
+
+function sameNotice(left: string, right: string): boolean {
+  if (!left || left === '—' || !right || right === '—') return true;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+export function gatePassMessageTone(
+  groupName: string | null | undefined,
+  body: string | null | undefined,
+  passes: GatePassNoticePass[] | null,
+): 'done' | 'waiting' | null {
+  const group = (groupName ?? '').trim().toLowerCase();
+  const confirmGroup = group === 'gate pass confirm';
+  const approveGroup = group === 'gate pass approve';
+  if (!confirmGroup && !approveGroup) return null;
+
+  const text = body ?? '';
+  const lower = text.toLowerCase();
+  const asking = confirmGroup ? lower.includes('please confirm') : lower.includes('please approve');
+  if (!asking) return null;
+  if (!passes) return 'waiting';
+
+  const employee = noticeLine(text, 'Employee');
+  const departure = noticeLine(text, 'Departure');
+  const reason = noticeLine(text, 'Reason');
+  const matches = passes.filter((pass) => {
+    if (!sameNotice(reason, pass.reason.trim().toLowerCase())) return false;
+    if (!sameNotice(departure, pass.departureTime.trim().toLowerCase())) return false;
+    return sameNotice(employee, pass.employeeLabel.trim().toLowerCase());
+  });
+  if (matches.length === 0) return 'waiting';
+
+  const done = confirmGroup
+    ? matches.every(
+        (pass) =>
+          named(pass.confirmedBy) ||
+          pass.status === 2 ||
+          pass.status === 3 ||
+          pass.status === 4 ||
+          pass.status === 5 ||
+          pass.status === 6,
+      )
+    : matches.every((pass) => named(pass.approvedBy) || pass.status === 2);
+  return done ? 'done' : 'waiting';
+}
+
 function readString(record: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
     const value = record[key];

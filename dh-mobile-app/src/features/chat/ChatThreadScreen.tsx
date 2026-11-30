@@ -29,6 +29,7 @@ import {
   viewSharedFile,
 } from '../../api/client/fileManagerClient';
 import { getApiErrorMessage } from '../../api/client/client';
+import { listCompanyGatePasses, type EmployeeGatePass } from '../../api/endpoints/gatePass';
 import {
   addGroupMember,
   removeGroupMember,
@@ -56,6 +57,7 @@ import type { ChatMessage, GroupSummary, MessageType } from '../../types/chat';
 import {
   createMessageId,
   encodeReply,
+  gatePassMessageTone,
   isGatePassNoticeGroup,
   mentionQuery,
   messagePreview,
@@ -228,6 +230,7 @@ export function ChatThreadScreen({
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const readOnly = isGatePassNoticeGroup(group.name);
+  const [noticePasses, setNoticePasses] = useState<EmployeeGatePass[] | null>(null);
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -254,6 +257,24 @@ export function ChatThreadScreen({
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<LocalMessage>>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (!readOnly) {
+      setNoticePasses(null);
+      return;
+    }
+    let active = true;
+    listCompanyGatePasses()
+      .then((items) => {
+        if (active) setNoticePasses(items);
+      })
+      .catch(() => {
+        if (active) setNoticePasses([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [readOnly, group.id]);
+
   const stickToEnd = useRef(true);
   const hasMore = useRef(false);
   const loadingOlder = useRef(false);
@@ -896,6 +917,7 @@ export function ChatThreadScreen({
             const groupedWithNext = sameSender(next);
             const showDay = !previous || dayKey(previous.createdAt) !== dayKey(item.createdAt);
             const attachment = !deleted && item.type !== 'Text';
+            const noticeTone = deleted ? null : gatePassMessageTone(group.name, item.body, noticePasses);
 
             return (
               <View>
@@ -951,6 +973,7 @@ export function ChatThreadScreen({
                     style={[
                       styles.bubble,
                       mine ? styles.mineBubble : styles.theirBubble,
+                      noticeTone === 'done' ? styles.noticeDone : noticeTone === 'waiting' ? styles.noticeWaiting : null,
                       mine && !groupedWithNext ? styles.mineTail : null,
                       !mine && !groupedWithNext ? styles.theirTail : null,
                       deleted ? styles.deletedBubble : null,
@@ -1503,6 +1526,14 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
       backgroundColor: colors.surface,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
+    },
+    noticeDone: {
+      borderWidth: 2,
+      borderColor: colors.success,
+    },
+    noticeWaiting: {
+      borderWidth: 2,
+      borderColor: colors.danger,
     },
     mineTail: { borderBottomRightRadius: 6 },
     theirTail: { borderBottomLeftRadius: 6 },
