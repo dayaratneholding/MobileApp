@@ -8,6 +8,11 @@ export function createMessageId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+export function isGatePassNoticeGroup(name?: string | null): boolean {
+  const value = (name ?? '').trim().toLowerCase();
+  return value === 'gate pass confirm' || value === 'gate pass approve';
+}
+
 function readString(record: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
     const value = record[key];

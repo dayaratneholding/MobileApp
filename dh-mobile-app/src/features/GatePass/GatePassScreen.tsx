@@ -38,6 +38,7 @@ export function GatePassScreen({
 }: Props) {
   const styles = useThemedStyles(createStyles);
   const [activeView, setActiveView] = useState<GatePassView>('MENU');
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [access, setAccess] = useState({ isHod: false, isAdmin: false, ready: false });
 
   useEffect(() => {
@@ -57,6 +58,7 @@ export function GatePassScreen({
   }, [session]);
 
   function handleOpenCreate() {
+    setEditingId(null);
     setActiveView('CREATE');
   }
 
@@ -69,14 +71,35 @@ export function GatePassScreen({
     return (
       <GatePassCreate
         session={session}
-        onBack={() => setActiveView('MENU')}
-        onSubmit={handleCreateSubmit}
+        editingId={editingId ?? undefined}
+        onBack={() => {
+          setEditingId(null);
+          setActiveView(editingId ? 'VIEW' : 'MENU');
+        }}
+        onSubmit={async () => {
+          const returnToView = editingId != null;
+          setEditingId(null);
+          if (returnToView) {
+            setActiveView('VIEW');
+            return;
+          }
+          await handleCreateSubmit();
+        }}
       />
     );
   }
 
   if (activeView === 'VIEW') {
-    return <GatePassView session={session} onBack={() => setActiveView('MENU')} />;
+    return (
+      <GatePassView
+        session={session}
+        onBack={() => setActiveView('MENU')}
+        onEdit={(gatePassId) => {
+          setEditingId(gatePassId);
+          setActiveView('CREATE');
+        }}
+      />
+    );
   }
 
   if (activeView === 'CONFIRM') {

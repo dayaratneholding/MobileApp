@@ -96,6 +96,17 @@ export function sendMessage(groupId: string, message: SendMessageInput): Promise
   });
 }
 
+export function postGatePassNotice(
+  audience: 'confirm' | 'approve',
+  memberUserIds: string[],
+  body: string,
+): Promise<GroupSummary> {
+  return chatRequest<GroupSummary>('/groups/notice', {
+    method: 'POST',
+    body: JSON.stringify({ audience, memberUserIds, body }),
+  });
+}
+
 export function setMessageReaction(
   groupId: string,
   messageId: string,

@@ -27,7 +27,13 @@ import type { AuthSession } from '../../types/api';
 type Props = {
   session: AuthSession;
   onBack: () => void;
+  onEdit?: (gatePassId: number) => void;
 };
+
+function canEdit(item: EmployeeGatePass): boolean {
+  const confirmed = item.confirmedBy.trim();
+  return item.status === 1 && (!confirmed || confirmed === '—' || confirmed === '0');
+}
 
 const PAGE_SIZE = 20;
 
@@ -58,7 +64,7 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-function GatePassCard({ item }: { item: EmployeeGatePass }) {
+function GatePassCard({ item, onEdit }: { item: EmployeeGatePass; onEdit?: (gatePassId: number) => void }) {
   const styles = useThemedStyles(createStyles);
   const tone = statusStyleKey(item);
   const planTime = item.planDepartureTime === '—' ? '' : ` · ${item.planDepartureTime}`;
@@ -89,12 +95,19 @@ function GatePassCard({ item }: { item: EmployeeGatePass }) {
       <Detail label="Reason" value={item.reason} />
       {item.remark !== '—' ? <Detail label="Remark" value={item.remark} /> : null}
       {item.approvedBy !== '—' ? <Detail label="Approved by" value={item.approvedBy} /> : null}
-      {item.confirmedBy !== '—' ? <Detail label="Confirmed by" value={item.confirmedBy} /> : null}
+      {item.confirmedBy !== '—' && item.confirmedBy !== '0' ? (
+        <Detail label="Confirmed by" value={item.confirmedBy} />
+      ) : null}
+      {canEdit(item) && onEdit ? (
+        <Pressable style={styles.editBtn} onPress={() => onEdit(item.eGatePassSerialID || item.id)}>
+          <Text style={styles.editText}>Edit</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-export function GatePassView({ session, onBack }: Props) {
+export function GatePassView({ session, onBack, onEdit }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const eeSerialID = session.eESerialID ?? 0;
@@ -190,7 +203,7 @@ export function GatePassView({ session, onBack }: Props) {
         <FlatList
           data={items}
           keyExtractor={(item) => String(item.eGatePassSerialID || item.id)}
-          renderItem={({ item }) => <GatePassCard item={item} />}
+          renderItem={({ item }) => <GatePassCard item={item} onEdit={onEdit} />}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[colors.primary]} />
@@ -327,6 +340,18 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
     },
     footerLoader: {
       marginVertical: spacing.md,
+    },
+    editBtn: {
+      alignSelf: 'flex-end',
+      marginTop: spacing.md,
+      backgroundColor: colors.tintPrimary,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+    },
+    editText: {
+      ...typography.label,
+      color: colors.primary,
     },
   });
 }

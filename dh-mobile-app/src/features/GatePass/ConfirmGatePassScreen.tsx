@@ -28,6 +28,7 @@ import {
 import { useTheme } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../theme/useThemedStyles';
 import type { AuthSession } from '../../types/api';
+import { notifyGatePassChat } from './gatePassChat';
 
 type Mode = 'confirm' | 'approve';
 
@@ -203,6 +204,24 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
         decision,
       });
       setItems((current) => current.filter((pass) => pass.eGatePassSerialID !== item.eGatePassSerialID));
+      if (decision === 'confirm') {
+        try {
+          await notifyGatePassChat({
+            audience: 'admin',
+            eeSerialID: item.eeSerialID,
+            employeeName: item.employeeLabel,
+            date: item.date,
+            departureTime: item.departureTime,
+            reason: item.reason,
+          });
+        } catch (chatError) {
+          Alert.alert(
+            'Gate pass confirmed',
+            `The pass was confirmed, but the admin chat was not sent. ${getApiErrorMessage(chatError)}`,
+          );
+          return;
+        }
+      }
       const done =
         decision === 'reject' ? 'rejected' : decision === 'confirm' ? 'confirmed' : 'approved';
       Alert.alert('Gate pass updated', `The gate pass was ${done}.`);

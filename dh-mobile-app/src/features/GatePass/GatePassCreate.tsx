@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -10,7 +12,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Picker } from '@react-native-picker/picker';
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
@@ -20,7 +21,9 @@ import {
   createGatePass,
   dateOnly,
   listCompanyVehicles,
+  loadGatePassDraft,
   timeSpan,
+  updateEmployeeGatePass,
   type CompanyVehicle,
 } from '../../api/endpoints/gatePass';
 import type { EmployeeDetails } from '../../types/payslip';
@@ -31,8 +34,10 @@ import {
   type ColorPalette,
   type ShadowTokens,
 } from '../../styles/theme';
+import { useTheme } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../theme/useThemedStyles';
 import type { AuthSession } from '../../types/api';
+import { notifyGatePassChat } from './gatePassChat';
 
 export const ReturnStatus = {
   Returned: 1,
@@ -64,14 +69,81 @@ type ExtraEmployee = {
 
 type Props = {
   session?: AuthSession;
+  editingId?: number;
   onBack?: () => void;
   onSubmit?: () => Promise<void> | void;
 };
+
+type SelectOption = {
+  label: string;
+  value: string;
+};
+
+function FieldSelect({
+  label,
+  value,
+  placeholder,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const [open, setOpen] = useState(false);
+  const selected = options.find((option) => option.value === value);
+
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}</Text>
+      <Pressable style={styles.select} onPress={() => setOpen(true)}>
+        <Text style={selected ? styles.selectValue : styles.selectPlaceholder} numberOfLines={1}>
+          {selected?.label || placeholder}
+        </Text>
+        <Text style={styles.selectChevron}>▾</Text>
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setOpen(false)}>
+          <Pressable style={styles.sheet} onPress={() => undefined}>
+            <Text style={styles.sheetTitle}>{label}</Text>
+            <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
+              {options.map((option) => {
+                const active = option.value === value;
+                return (
+                  <Pressable
+                    key={`${option.value}-${option.label}`}
+                    style={[styles.sheetItem, active && styles.sheetItemActive]}
+                    onPress={() => {
+                      onChange(option.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <Text style={[styles.sheetItemText, active && styles.sheetItemTextActive]}>{option.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
 
 function formatTime24(date: Date): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
+}
+
+function timeFromText(value: string): Date {
+  const date = new Date();
+  const match = value.match(/^(\d{1,2}):(\d{2})/);
+  if (match) date.setHours(Number(match[1]), Number(match[2]), 0, 0);
+  return date;
 }
 
 function formatDateYMD(date: Date): string {
@@ -81,7 +153,8 @@ function formatDateYMD(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-export function GatePassCreate({ session, onBack, onSubmit }: Props) {
+export function GatePassCreate({ session, editingId, onBack, onSubmit }: Props) {
+  const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const eeSerialID = session?.eESerialID ?? 0;
   const comSerialID = session?.comSerialID ?? 0;
@@ -111,6 +184,7 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
   const [extras, setExtras] = useState<ExtraEmployee[]>([]);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [loadingDraft, setLoadingDraft] = useState(Boolean(editingId));
 
   useEffect(() => {
     if (!eeSerialID) return;
@@ -126,6 +200,47 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
       active = false;
     };
   }, [eeSerialID, session?.userName]);
+
+  useEffect(() => {
+    if (!editingId) return;
+    let active = true;
+    setLoadingDraft(true);
+    loadGatePassDraft(editingId)
+      .then((draft) => {
+        if (!active) return;
+        if (draft.date) {
+          const [year, month, day] = draft.date.split('-').map(Number);
+          setPlanDate(new Date(year, month - 1, day));
+          setPlanDateText(draft.date);
+        }
+        if (draft.departureTime) {
+          setDepartureTime(timeFromText(draft.departureTime));
+          setDepartureText(draft.departureTime);
+        }
+        if (draft.planDepartureTime) {
+          setPlanTime(timeFromText(draft.planDepartureTime));
+          setPlanTimeText(draft.planDepartureTime);
+        }
+        if (draft.returnTime) {
+          setReturnTime(timeFromText(draft.returnTime));
+          setReturnText(draft.returnTime);
+        }
+        setReturnstatus(draft.returnStatus ?? '');
+        setVehicleNumber(draft.vehicleNumber);
+        setReason(draft.reason);
+        setRemark(draft.remark);
+        setExtras(draft.extras.map((person) => ({ eeSerialID: person.eeSerialID, eeid: 0, fullName: person.fullName })));
+      })
+      .catch((err) => {
+        if (active) setError(getApiErrorMessage(err));
+      })
+      .finally(() => {
+        if (active) setLoadingDraft(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editingId]);
 
   useEffect(() => {
     let active = true;
@@ -222,13 +337,13 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
 
     const details = [
       {
-        eGatePassSerialID: 0,
+        eGatePassSerialID: editingId ?? 0,
         comSerialID,
         eeSerialID,
         fullName: mainName,
       },
       ...extras.map((person) => ({
-        eGatePassSerialID: 0,
+        eGatePassSerialID: editingId ?? 0,
         comSerialID,
         eeSerialID: person.eeSerialID,
         fullName: person.fullName,
@@ -238,6 +353,24 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
     setError('');
     setSubmitting(true);
     try {
+      if (editingId) {
+        await updateEmployeeGatePass({
+          eGatePassSerialID: editingId,
+          date: dateOnly(planDate),
+          departureTime: timeSpan(departureTime),
+          planDepartureTime: timeSpan(planTime),
+          returnTime: returnText ? timeSpan(returnTime) : null,
+          returnstatus,
+          vehicleNumber,
+          reason: reason.trim(),
+          remark: remark.trim(),
+          employeeGatePassDetail: details,
+        });
+        Alert.alert('Gate pass updated', 'The changes were saved.');
+        await onSubmit?.();
+        return;
+      }
+
       await createGatePass({
         eeSerialID,
         comSerialID,
@@ -258,7 +391,22 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
         employeeGatePassDetail: details,
         mnuSerialID: 0,
       });
-      Alert.alert('Gate pass created', 'The request was sent.');
+      try {
+        await notifyGatePassChat({
+          audience: 'hod',
+          eeSerialID,
+          employeeName: mainName,
+          date: planDateText,
+          departureTime: departureText,
+          reason: reason.trim(),
+        });
+        Alert.alert('Gate pass created', 'The HOD group chat was asked to confirm it.');
+      } catch (chatError) {
+        Alert.alert(
+          'Gate pass created',
+          `The request was saved, but the HOD chat was not sent. ${getApiErrorMessage(chatError)}`,
+        );
+      }
       await onSubmit?.();
     } catch (err) {
       setError(getApiErrorMessage(err));
@@ -278,9 +426,14 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
             <Text style={styles.backText}>‹ Back</Text>
           </Pressable>
         ) : null}
-        <Text style={styles.title}>Create GatePass</Text>
+        <Text style={styles.title}>{editingId ? 'Edit GatePass' : 'Create GatePass'}</Text>
       </View>
 
+      {loadingDraft ? (
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : (
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -343,22 +496,16 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
             ) : null}
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Return status</Text>
-            <View style={styles.pickerContainer}>
-              <Picker
-                selectedValue={returnstatus}
-                onValueChange={(itemValue) => setReturnstatus(itemValue as ReturnStatusValue | '')}
-                style={styles.picker}
-                dropdownIconColor={styles.picker.color}
-              >
-                <Picker.Item label="Select return status..." value="" color={styles.placeholder.color} />
-                {RETURN_STATUS_OPTIONS.map((opt) => (
-                  <Picker.Item key={opt.value} label={opt.label} value={opt.value} color={styles.picker.color} />
-                ))}
-              </Picker>
-            </View>
-          </View>
+          <FieldSelect
+            label="Return status"
+            value={returnstatus ? String(returnstatus) : ''}
+            placeholder="Select return status..."
+            options={RETURN_STATUS_OPTIONS.map((option) => ({
+              label: option.label,
+              value: String(option.value),
+            }))}
+            onChange={(itemValue) => setReturnstatus(itemValue ? (Number(itemValue) as ReturnStatusValue) : '')}
+          />
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Return time</Text>
@@ -377,31 +524,21 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
             ) : null}
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Vehicle number</Text>
-            <View style={styles.pickerContainer}>
-              <Picker
-                selectedValue={vehicleNumber}
-                onValueChange={(itemValue) => setVehicleNumber(String(itemValue))}
-                style={styles.picker}
-                dropdownIconColor={styles.picker.color}
-              >
-                <Picker.Item
-                  label={loadingVehicles ? 'Loading vehicles...' : 'Select vehicle number...'}
-                  value=""
-                  color={styles.placeholder.color}
-                />
-                {vehicles.map((vehicle) => (
-                  <Picker.Item
-                    key={vehicle.comVehicleSerialID || vehicle.vehicleNumber}
-                    label={vehicle.vehicleDesc ? `${vehicle.vehicleNumber} (${vehicle.vehicleDesc})` : vehicle.vehicleNumber}
-                    value={vehicle.vehicleNumber}
-                    color={styles.picker.color}
-                  />
-                ))}
-              </Picker>
-            </View>
-          </View>
+          <FieldSelect
+            label="Vehicle number"
+            value={vehicleNumber}
+            placeholder={loadingVehicles ? 'Loading vehicles...' : 'Select vehicle number...'}
+            options={[
+              ...(vehicleNumber && !vehicles.some((vehicle) => vehicle.vehicleNumber === vehicleNumber)
+                ? [{ label: vehicleNumber, value: vehicleNumber }]
+                : []),
+              ...vehicles.map((vehicle) => ({
+                label: vehicle.vehicleDesc ? `${vehicle.vehicleNumber} (${vehicle.vehicleDesc})` : vehicle.vehicleNumber,
+                value: vehicle.vehicleNumber,
+              })),
+            ]}
+            onChange={setVehicleNumber}
+          />
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Reason</Text>
@@ -434,7 +571,7 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
             </View>
             {extras.map((person) => (
               <View key={person.eeSerialID} style={styles.memberRow}>
-                <Text style={styles.memberName}>EEID {person.eeid}</Text>
+                <Text style={styles.memberName}>{person.fullName || `EEID ${person.eeid}`}</Text>
                 <Pressable onPress={() => setExtras((current) => current.filter((item) => item.eeSerialID !== person.eeSerialID))} hitSlop={8}>
                   <Text style={styles.memberRemove}>Remove</Text>
                 </Pressable>
@@ -472,10 +609,13 @@ export function GatePassCreate({ session, onBack, onSubmit }: Props) {
               pressed && !submitting && styles.submitBtnPressed,
             ]}
           >
-            <Text style={styles.submitText}>{submitting ? 'Submitting...' : 'Submit GatePass'}</Text>
+            <Text style={styles.submitText}>
+              {submitting ? 'Saving...' : editingId ? 'Save changes' : 'Submit GatePass'}
+            </Text>
           </Pressable>
         </View>
       </ScrollView>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -542,19 +682,72 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.md,
     },
-    pickerContainer: {
+    select: {
+      flexDirection: 'row',
+      alignItems: 'center',
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: radius.md,
-      height: Platform.OS === 'android' ? 52 : undefined,
-      justifyContent: 'center',
-      overflow: 'hidden',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.md,
     },
-    picker: {
+    selectValue: {
+      ...typography.body,
       color: colors.text,
-      backgroundColor: colors.background,
-      width: '100%',
+      flex: 1,
+    },
+    selectPlaceholder: {
+      ...typography.body,
+      color: colors.textSecondary,
+      flex: 1,
+    },
+    selectChevron: {
+      ...typography.body,
+      color: colors.textSecondary,
+      marginLeft: spacing.sm,
+    },
+    sheetBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      justifyContent: 'flex-end',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.xl,
+      maxHeight: '70%',
+    },
+    sheetTitle: {
+      ...typography.title,
+      color: colors.text,
+      paddingHorizontal: spacing.xl,
+      marginBottom: spacing.sm,
+    },
+    sheetList: {
+      flexGrow: 0,
+    },
+    sheetItem: {
+      paddingHorizontal: spacing.xl,
+      paddingVertical: spacing.md,
+    },
+    sheetItemActive: {
+      backgroundColor: colors.tintSelected,
+    },
+    sheetItemText: {
+      ...typography.body,
+      color: colors.text,
+    },
+    sheetItemTextActive: {
+      color: colors.primary,
+      fontWeight: '600',
+    },
+    loading: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     placeholder: {
       color: colors.textSecondary,

@@ -391,7 +391,9 @@ export type GatePassDecision = 'confirm' | 'approve' | 'reject';
 
 type ApprovalMember = {
   eeSerialID: number;
-  userID: number;
+  userID: string;
+  userName: string;
+  deptSerialID: number;
   role: 'hod' | 'admin' | null;
 };
 
@@ -408,13 +410,18 @@ function asRecords(result: unknown): unknown[] {
 }
 
 function readRole(value: unknown): 'hod' | 'admin' | null {
-  if (value === GatePassApprovalRole.HOD || value === '1' || value === 'HOD' || value === 'Hod') return 'hod';
-  if (value === GatePassApprovalRole.Admin || value === '2' || value === 'Admin') return 'admin';
   if (typeof value === 'string') {
-    const text = value.toLowerCase();
-    if (text.includes('hod')) return 'hod';
-    if (text.includes('admin')) return 'admin';
+    const text = value.trim().toLowerCase();
+    if (text === '1' || text.includes('hod') || text.includes('confirm')) return 'hod';
+    if (text === '2' || text.includes('admin') || text.includes('approv')) return 'admin';
+    const asNumber = Number(text);
+    if (asNumber === GatePassApprovalRole.HOD) return 'hod';
+    if (asNumber === GatePassApprovalRole.Admin) return 'admin';
+    return null;
   }
+  const asNumber = Number(value);
+  if (asNumber === GatePassApprovalRole.HOD) return 'hod';
+  if (asNumber === GatePassApprovalRole.Admin) return 'admin';
   return null;
 }
 
@@ -422,10 +429,14 @@ export async function listGatePassApprovalMembers(): Promise<ApprovalMember[]> {
   const result = await getHcmJson<unknown>('/GatePassApprovalMember');
   return asRecords(result).map((item) => {
     const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+    const userID = readText(field(record, 'userID') ?? field(record, 'userId'));
+    const userName = readText(field(record, 'userName') ?? field(record, 'nameWithInitials') ?? field(record, 'fullName'));
     return {
-      eeSerialID: readNumber(record.eeSerialID),
-      userID: readNumber(record.userID),
-      role: readRole(record.role),
+      eeSerialID: readNumber(field(record, 'eeSerialID')),
+      userID,
+      userName,
+      deptSerialID: readNumber(field(record, 'deptSerialID')),
+      role: readRole(field(record, 'role')),
     };
   });
 }
@@ -435,11 +446,11 @@ export function resolveGatePassAccess(
   session: AuthSession,
 ): GatePassAccess {
   const eeSerialID = session.eESerialID ?? 0;
-  const userID = Number(session.userID);
+  const userID = session.userID.trim().toLowerCase();
   const mine = members.filter(
     (member) =>
       (eeSerialID > 0 && member.eeSerialID === eeSerialID) ||
-      (Number.isFinite(userID) && userID > 0 && member.userID === userID),
+      (userID.length > 0 && member.userID.toLowerCase() === userID),
   );
   const memberEeSerialID = mine.find((member) => member.eeSerialID > 0)?.eeSerialID ?? eeSerialID;
 
@@ -566,6 +577,102 @@ export async function decideGatePass(input: {
   }
 }
 
+export type GatePassDraft = {
+  eGatePassSerialID: number;
+  date: string;
+  departureTime: string;
+  planDepartureTime: string;
+  returnTime: string;
+  returnStatus: 1 | 2 | null;
+  vehicleNumber: string;
+  reason: string;
+  remark: string;
+  extras: { eeSerialID: number; fullName: string }[];
+};
+
+function clockText(value: unknown): string {
+  const text = formatGatePassTime(value);
+  return text === '—' ? '' : text;
+}
+
+function readReturnCode(value: unknown): 1 | 2 | null {
+  if (value === 1 || value === '1' || value === 'Returned') return 1;
+  if (value === 2 || value === '2' || value === 'DutyoffNoReturn' || value === 'DutyOff' || value === 'Duty Off') {
+    return 2;
+  }
+  return null;
+}
+
+function assertPendingGatePass(current: Record<string, unknown>) {
+  const status = readStatus(field(current, 'eGatePassStatus')).status;
+  if (status !== 1 || nullableId(field(current, 'confirmedBy'))) {
+    throw new ApiError('This gate pass can only be edited before it is confirmed.');
+  }
+}
+
+export async function loadGatePassDraft(eGatePassSerialID: number): Promise<GatePassDraft> {
+  const current = unwrapGatePass(await getHcmJson<unknown>(`/EGatePass/${eGatePassSerialID}`));
+  assertPendingGatePass(current);
+  const mainEmployee = readNumber(field(current, 'eeSerialID'));
+  const extras = mapDetails(field(current, 'employeeGatePassDetail')).filter(
+    (person) => person.eeSerialID > 0 && person.eeSerialID !== mainEmployee,
+  );
+
+  return {
+    eGatePassSerialID: readNumber(field(current, 'eGatePassSerialID')) || eGatePassSerialID,
+    date: apiDate(field(current, 'date')) ?? apiDate(field(current, 'planDepartureDate')) ?? '',
+    departureTime: clockText(field(current, 'departureTime')),
+    planDepartureTime: clockText(field(current, 'planDepartureTime')),
+    returnTime: clockText(field(current, 'returnTime')),
+    returnStatus: readReturnCode(field(current, 'returnstatus')),
+    vehicleNumber: readText(field(current, 'vehicleNumber')),
+    reason: readText(field(current, 'reason')),
+    remark: readText(field(current, 'remark')),
+    extras: extras.map((person) => ({ eeSerialID: person.eeSerialID, fullName: person.fullName })),
+  };
+}
+
+export async function updateEmployeeGatePass(input: {
+  eGatePassSerialID: number;
+  date: string;
+  departureTime: string;
+  planDepartureTime: string;
+  returnTime: string | null;
+  returnstatus: number;
+  vehicleNumber: string;
+  reason: string;
+  remark: string;
+  employeeGatePassDetail: GatePassEmployeeDetail[];
+}): Promise<void> {
+  const current = unwrapGatePass(await getHcmJson<unknown>(`/EGatePass/${input.eGatePassSerialID}`));
+  assertPendingGatePass(current);
+  const body: Record<string, unknown> = {
+    eGatePassSerialID: readNumber(field(current, 'eGatePassSerialID')) || input.eGatePassSerialID,
+    eeSerialID: readNumber(field(current, 'eeSerialID')),
+    comSerialID: readNumber(field(current, 'comSerialID')),
+    departureTime: input.departureTime,
+    returnTime: input.returnTime,
+    date: input.date,
+    vehicleNumber: input.vehicleNumber || null,
+    reason: input.reason || null,
+    remark: input.remark || null,
+    approvedBy: nullableId(field(current, 'approvedBy')),
+    approvedDate: apiDate(field(current, 'approvedDate')),
+    confirmedBy: nullableId(field(current, 'confirmedBy')),
+    confirmedDate: apiDate(field(current, 'confirmedDate')),
+    eGatePassStatus: 1,
+    planDepartureDate: input.date,
+    planDepartureTime: input.planDepartureTime,
+    returnstatus: input.returnstatus,
+    mnuSerialID: readNumber(field(current, 'mnuSerialID')),
+    employeeGatePassDetail: input.employeeGatePassDetail,
+  };
+  const result = await putHcmJson<unknown, Record<string, unknown>>('/EGatePass/update', body);
+  if (result && typeof result === 'object' && (result as { succeeded?: boolean }).succeeded === false) {
+    throw new ApiError(failureMessage(result as Record<string, unknown>, 'Gate pass was not updated.'));
+  }
+}
+
 export async function createGatePass(body: CreateGatePassBody): Promise<void> {
   const result = await postHcmJson<unknown, CreateGatePassBody>('/EGatePass', body);
   if (result && typeof result === 'object' && (result as { succeeded?: boolean }).succeeded === false) {
@@ -573,4 +680,55 @@ export async function createGatePass(body: CreateGatePassBody): Promise<void> {
     const first = Array.isArray(messages) ? messages.find((item) => typeof item === 'string') : '';
     throw new ApiError(typeof first === 'string' && first ? first : 'Gate pass was not created.');
   }
+}
+
+export type GatePassApprover = {
+  userID: string;
+  userName: string;
+  eeSerialID: number | null;
+  deptSerialID: number | null;
+};
+
+export type GatePassApproverLists = {
+  department: GatePassApprover[];
+  all: GatePassApprover[];
+};
+
+async function employeeDepartmentId(eeSerialID: number): Promise<number | null> {
+  const result = await getHcmJson<unknown>(`/Employees/${eeSerialID}`);
+  const record = unwrapGatePass(result);
+  const department = field(record, 'deptSerialID');
+  const id = readNumber(department);
+  return id > 0 ? id : null;
+}
+
+function toApprover(member: ApprovalMember): GatePassApprover {
+  return {
+    userID: member.userID,
+    userName: member.userName || member.userID,
+    eeSerialID: member.eeSerialID > 0 ? member.eeSerialID : null,
+    deptSerialID: member.deptSerialID > 0 ? member.deptSerialID : null,
+  };
+}
+
+export async function listGatePassApprovers(
+  audience: 'hod' | 'admin',
+  eeSerialID: number,
+): Promise<GatePassApproverLists> {
+  const [departmentId, members] = await Promise.all([
+    employeeDepartmentId(eeSerialID).catch(() => null),
+    listGatePassApprovalMembers(),
+  ]);
+  const wanted = audience === 'hod' ? 'hod' : 'admin';
+  const inRole = members
+    .filter((member) => member.role === wanted)
+    .map(toApprover)
+    .filter((person) => person.userID.length > 0 || person.eeSerialID);
+  const department =
+    departmentId == null ? inRole : inRole.filter((person) => person.deptSerialID === departmentId);
+
+  return {
+    department,
+    all: inRole,
+  };
 }

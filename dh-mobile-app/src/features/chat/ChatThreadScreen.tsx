@@ -56,6 +56,7 @@ import type { ChatMessage, GroupSummary, MessageType } from '../../types/chat';
 import {
   createMessageId,
   encodeReply,
+  isGatePassNoticeGroup,
   mentionQuery,
   messagePreview,
   readReply,
@@ -226,6 +227,7 @@ export function ChatThreadScreen({
 }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const readOnly = isGatePassNoticeGroup(group.name);
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -930,12 +932,14 @@ export function ChatThreadScreen({
                           <Text style={styles.reactionChoiceText}>{emoji}</Text>
                         </Pressable>
                       ))}
-                      <Pressable
-                        style={styles.reactionChoice}
-                        onPress={() => startReply(item)}
-                      >
-                        <Text style={styles.reactionReply}>Reply</Text>
-                      </Pressable>
+                      {readOnly ? null : (
+                        <Pressable
+                          style={styles.reactionChoice}
+                          onPress={() => startReply(item)}
+                        >
+                          <Text style={styles.reactionReply}>Reply</Text>
+                        </Pressable>
+                      )}
                       {mine && canDeleteMessages ? (
                         <Pressable style={styles.reactionChoice} onPress={() => handleDelete(item)}>
                           <Text style={styles.reactionDelete}>Delete</Text>
@@ -1100,6 +1104,12 @@ export function ChatThreadScreen({
             keyboardLift > 0 ? keyboardLift : Platform.OS === 'android' ? 48 : spacing.sm,
         }}
       >
+      {readOnly ? (
+        <View style={styles.noticeOnly}>
+          <Text style={styles.noticeOnlyText}>Only Gate Pass can send messages here.</Text>
+        </View>
+      ) : (
+        <>
       {replyTo ? (
         <View style={styles.replyComposer}>
           <View style={styles.replyComposerBody}>
@@ -1144,6 +1154,8 @@ export function ChatThreadScreen({
           <Text style={styles.sendText}>↑</Text>
         </Pressable>
       </View>
+        </>
+      )}
       </View>
       <Modal visible={memberOpen} animationType="slide" onRequestClose={() => setMemberOpen(false)}>
         <View style={styles.memberScreen}>
@@ -1742,6 +1754,17 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
       color: colors.danger,
       paddingHorizontal: spacing.lg,
       paddingBottom: spacing.xs,
+    },
+    noticeOnly: {
+      marginHorizontal: spacing.lg,
+      marginBottom: spacing.xs,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    noticeOnlyText: {
+      ...typography.caption,
+      color: colors.textMuted,
+      textAlign: 'center',
     },
     composer: {
       flexDirection: 'row',
