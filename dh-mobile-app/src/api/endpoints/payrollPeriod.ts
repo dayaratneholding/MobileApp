@@ -70,11 +70,69 @@ function parsePayrollPeriodPage(result: unknown): PayrollPeriodItem[] {
     .filter((item): item is PayrollPeriodItem => item != null);
 }
 
-function sortPayrollPeriods(items: PayrollPeriodItem[]): PayrollPeriodItem[] {
+const MONTH_NUMBERS: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+/** Month/year label such as 11/2026, 2026-11, or Nov/2026. Higher means later. */
+function monthYearKey(label: string): number | null {
+  const text = label.trim();
+  const monthFirst = text.match(/^(\d{1,2})\s*[/\-]\s*(\d{4})$/);
+  if (monthFirst) {
+    const month = Number(monthFirst[1]);
+    const year = Number(monthFirst[2]);
+    if (month >= 1 && month <= 12) return year * 12 + month;
+  }
+
+  const yearFirst = text.match(/^(\d{4})\s*[/\-]\s*(\d{1,2})$/);
+  if (yearFirst) {
+    const year = Number(yearFirst[1]);
+    const month = Number(yearFirst[2]);
+    if (month >= 1 && month <= 12) return year * 12 + month;
+  }
+
+  const named = text.match(/^([A-Za-z]+)\s*[/\-\s]\s*(\d{4})$/);
+  if (named) {
+    const month = MONTH_NUMBERS[named[1].toLowerCase()];
+    const year = Number(named[2]);
+    if (month) return year * 12 + month;
+  }
+
+  return null;
+}
+
+export function sortPayrollPeriods(items: PayrollPeriodItem[]): PayrollPeriodItem[] {
   return [...items].sort((a, b) => {
+    const aKey = monthYearKey(a.payPeriod) ?? 0;
+    const bKey = monthYearKey(b.payPeriod) ?? 0;
+    if (aKey !== bKey) return bKey - aKey;
+
     const aTime = a.payrollStart ? new Date(a.payrollStart).getTime() : 0;
     const bTime = b.payrollStart ? new Date(b.payrollStart).getTime() : 0;
-    if (aTime !== bTime) {
+    if (aTime !== bTime && !Number.isNaN(aTime) && !Number.isNaN(bTime)) {
       return bTime - aTime;
     }
 

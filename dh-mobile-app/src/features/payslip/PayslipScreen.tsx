@@ -13,7 +13,7 @@ import {
   getEmployeeByEeid,
   getEmployeeByEeSerialId,
 } from '../../api/endpoints/employee';
-import { getEmployeePayrollPeriods, getPayrollPeriods } from '../../api/endpoints/payrollPeriod';
+import { getEmployeePayrollPeriods, getPayrollPeriods, sortPayrollPeriods } from '../../api/endpoints/payrollPeriod';
 import { getPayslip } from '../../api/endpoints/payslip';
 import { getApiErrorMessage } from '../../api/client/client';
 import { Button } from '../../components/ui/Button';
@@ -227,9 +227,7 @@ export function PayslipScreen({ session, onBack }: Props) {
         merged.set(period.payPeriod, period);
       });
 
-      const sorted = Array.from(merged.values()).sort((a, b) =>
-        b.payPeriod.localeCompare(a.payPeriod),
-      );
+      const sorted = sortPayrollPeriods(Array.from(merged.values()));
 
       setPeriods(sorted);
       setSelectedPeriod((current) => current || sorted[0]?.payPeriod || '');
