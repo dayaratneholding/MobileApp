@@ -252,6 +252,12 @@ export function ChatHomeScreen({ session, onBack }: Props) {
         canDeleteMessages={canDeleteMessage}
         canAddMembers={canAddMember}
         canRemoveMembers={canRemoveMember}
+        onRenamed={(updated) => {
+          setSelected(updated);
+          setGroups((current) =>
+            current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
+          );
+        }}
         onBack={() => {
           setSelected(null);
           load(true);

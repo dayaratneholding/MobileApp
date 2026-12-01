@@ -15,6 +15,7 @@ export function createGroup(name: string, memberUserIds: string[]): Promise<Grou
 export type GroupMember = {
   userID: string;
   userName: string;
+  role?: 'Admin' | 'Member';
 };
 
 function readMemberText(value: unknown): string {
@@ -48,7 +49,9 @@ function parseGroupMembers(body: unknown): GroupMember[] {
     const userName = readMemberText(
       record.userName ?? record.UserName ?? record.name ?? record.Name,
     );
-    members.push({ userID, userName: userName || userID });
+    const roleText = readMemberText(record.role ?? record.Role).toLowerCase();
+    const role = roleText === 'admin' || roleText === '1' ? 'Admin' : roleText === 'member' || roleText === '0' ? 'Member' : undefined;
+    members.push({ userID, userName: userName || userID, role });
   }
   return members;
 }
@@ -67,6 +70,17 @@ export function addGroupMember(groupId: string, userId: string): Promise<void> {
   return chatRequest<void>(`/groups/${groupId}/members`, {
     method: 'POST',
     body: JSON.stringify({ userId }),
+  });
+}
+
+export function updateGroup(
+  groupId: string,
+  name: string,
+  photoUrl?: string | null,
+): Promise<GroupSummary> {
+  return chatRequest<GroupSummary>(`/groups/${groupId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name, photoUrl: photoUrl ?? null }),
   });
 }
 

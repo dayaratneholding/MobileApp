@@ -36,6 +36,7 @@ import {
   deleteMessage,
   listGroupMembers,
   listMessages,
+  updateGroup,
   markGroupRead,
   sendMessage,
   setMessageReaction,
@@ -79,6 +80,7 @@ type Props = {
   canAddMembers: boolean;
   canRemoveMembers: boolean;
   onBack: () => void;
+  onRenamed?: (group: GroupSummary) => void;
 };
 
 type LocalMessage = ChatMessage & {
@@ -226,6 +228,7 @@ export function ChatThreadScreen({
   canAddMembers,
   canRemoveMembers,
   onBack,
+  onRenamed,
 }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -249,6 +252,9 @@ export function ChatThreadScreen({
   const [replyTo, setReplyTo] = useState<LocalMessage | null>(null);
   const [memberOpen, setMemberOpen] = useState(false);
   const [userQuery, setUserQuery] = useState('');
+  const [groupName, setGroupName] = useState(group.name);
+  const [nameDraft, setNameDraft] = useState(group.name);
+  const [savingName, setSavingName] = useState(false);
   const [directory, setDirectory] = useState<CoreUser[]>([]);
   const [directoryLoading, setDirectoryLoading] = useState(false);
   const [addingUserId, setAddingUserId] = useState<string | null>(null);
@@ -257,6 +263,11 @@ export function ChatThreadScreen({
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<FlatList<LocalMessage>>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    setGroupName(group.name);
+    setNameDraft(group.name);
+  }, [group.id, group.name]);
+
   useEffect(() => {
     if (!readOnly) {
       setNoticePasses(null);
@@ -397,6 +408,7 @@ export function ChatThreadScreen({
           merged.set(key, {
             userID: member.userID,
             userName: byId.get(key) || member.userName || member.userID,
+            role: member.role,
           });
         }
         setMembersFromServer(true);
@@ -722,7 +734,27 @@ export function ChatThreadScreen({
     setCursor(at + name.length + 2);
   };
 
-  const initial = (group.name || 'G').slice(0, 1).toUpperCase();
+  const initial = (groupName || 'G').slice(0, 1).toUpperCase();
+
+  const saveGroupName = () => {
+    const next = nameDraft.trim();
+    if (!canRenameGroup || savingName) return;
+    if (!next || next.length > 120) {
+      Alert.alert('Group name', 'Enter a name up to 120 characters.');
+      return;
+    }
+    if (next === groupName.trim()) return;
+    setSavingName(true);
+    updateGroup(group.id, next, group.photoUrl)
+      .then((updated) => {
+        const name = updated.name || next;
+        setGroupName(name);
+        setNameDraft(name);
+        onRenamed?.({ ...group, ...updated, name });
+      })
+      .catch((err) => Alert.alert('Name not saved', getApiErrorMessage(err)))
+      .finally(() => setSavingName(false));
+  };
   const canSend = Boolean(draft.trim()) && !sending;
   const memberQuery = userQuery.trim().toLowerCase();
   const matchesMemberQuery = (userName: string, userID: string) => {
@@ -768,6 +800,10 @@ export function ChatThreadScreen({
   const visibleChoices = memberQuery ? memberChoices.slice(0, 40) : memberChoices.slice(0, 12);
   const hiddenChoiceCount = memberChoices.length - visibleChoices.length;
   const canManageMembers = canAddMembers || canRemoveMembers;
+  const isGroupAdmin = members.some(
+    (member) => isMine(member.userID, currentUserId) && member.role === 'Admin',
+  );
+  const canRenameGroup = isGroupAdmin && !readOnly;
   const memberCountLabel =
     groupRoster.length === 1 ? '1 member' : `${groupRoster.length} members`;
 
@@ -845,7 +881,7 @@ export function ChatThreadScreen({
           </View>
           <Pressable style={styles.headerBody} onPress={openMemberPicker}>
             <Text style={styles.title} numberOfLines={1}>
-              {group.name || 'Group'}
+              {groupName || 'Group'}
             </Text>
             <Text style={styles.subtitle} numberOfLines={1}>
               {memberCountLabel}
@@ -1183,13 +1219,31 @@ export function ChatThreadScreen({
       <Modal visible={memberOpen} animationType="slide" onRequestClose={() => setMemberOpen(false)}>
         <View style={styles.memberScreen}>
           <View style={styles.memberHeader}>
-            <Text style={styles.memberTitle}>
-              {group.name || 'Group'} · {memberCountLabel}
+            <Text style={styles.memberTitle} numberOfLines={1}>
+              {groupName || 'Group'} · {memberCountLabel}
             </Text>
             <Pressable onPress={() => setMemberOpen(false)} hitSlop={8}>
               <Text style={styles.memberClose}>Close</Text>
             </Pressable>
           </View>
+          {canRenameGroup ? (
+            <View style={styles.nameEdit}>
+              <TextField
+                label="Group name"
+                value={nameDraft}
+                onChangeText={setNameDraft}
+                placeholder="Group name"
+                maxLength={120}
+              />
+              <Pressable
+                style={[styles.nameSave, savingName && styles.sendDisabled]}
+                onPress={saveGroupName}
+                disabled={savingName}
+              >
+                <Text style={styles.nameSaveText}>{savingName ? 'Saving…' : 'Save name'}</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <TextField
             label="Search people"
             value={userQuery}
@@ -1637,6 +1691,21 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
       paddingTop: spacing.xxxl,
       paddingHorizontal: spacing.lg,
     },
+    nameEdit: {
+      marginBottom: spacing.sm,
+    },
+    nameSave: {
+      alignSelf: 'flex-end',
+      backgroundColor: colors.primary,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+      marginTop: -spacing.sm,
+    },
+    nameSaveText: {
+      ...typography.label,
+      color: colors.textOnPrimary,
+    },
     memberHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1646,6 +1715,8 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
     memberTitle: {
       ...typography.title,
       color: colors.text,
+      flex: 1,
+      marginRight: spacing.sm,
     },
     memberClose: {
       ...typography.label,
