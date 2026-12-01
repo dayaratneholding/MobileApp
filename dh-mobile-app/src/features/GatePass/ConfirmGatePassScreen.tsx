@@ -3,10 +3,14 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { getApiErrorMessage } from '../../api/client/client';
@@ -28,7 +32,7 @@ import {
 import { useTheme } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../theme/useThemedStyles';
 import type { AuthSession } from '../../types/api';
-import { notifyGatePassChat } from './gatePassChat';
+import { notifyGatePassChat, notifyGatePassRejected } from './gatePassChat';
 
 type Mode = 'confirm' | 'approve';
 
@@ -142,6 +146,8 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(0);
   const [error, setError] = useState('');
+  const [rejecting, setRejecting] = useState<EmployeeGatePass | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const title = mode === 'confirm' ? 'Confirm GatePass' : 'Approve GatePass';
 
@@ -193,7 +199,7 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
     }
   }
 
-  async function applyDecision(item: EmployeeGatePass, decision: GatePassDecision) {
+  async function applyDecision(item: EmployeeGatePass, decision: GatePassDecision, remark?: string) {
     if (!item.eGatePassSerialID || !actorEeSerialID) return;
     setBusyId(item.eGatePassSerialID);
     setError('');
@@ -202,6 +208,7 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
         eGatePassSerialID: item.eGatePassSerialID,
         actorEeSerialID,
         decision,
+        remark,
       });
       setItems((current) => current.filter((pass) => pass.eGatePassSerialID !== item.eGatePassSerialID));
       if (decision === 'confirm') {
@@ -222,6 +229,24 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
           return;
         }
       }
+      if (decision === 'reject' && mode === 'approve' && remark?.trim()) {
+        try {
+          await notifyGatePassRejected({
+            audience: 'hod',
+            eeSerialID: item.eeSerialID,
+            employeeName: item.employeeLabel,
+            date: item.date,
+            departureTime: item.departureTime,
+            reason: remark.trim(),
+          });
+        } catch (chatError) {
+          Alert.alert(
+            'Gate pass rejected',
+            `The pass was rejected, but the HOD chat was not sent. ${getApiErrorMessage(chatError)}`,
+          );
+          return;
+        }
+      }
       const done =
         decision === 'reject' ? 'rejected' : decision === 'confirm' ? 'confirmed' : 'approved';
       Alert.alert('Gate pass updated', `The gate pass was ${done}.`);
@@ -233,6 +258,12 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
   }
 
   function handleReject(item: EmployeeGatePass) {
+    if (mode === 'approve') {
+      setRejectReason('');
+      setRejecting(item);
+      return;
+    }
+
     Alert.alert('Reject gate pass', 'Are you sure you want to reject this gate pass?', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -244,6 +275,16 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
       },
     ]);
   }
+
+  function submitReject() {
+    const item = rejecting;
+    const reason = rejectReason.trim();
+    if (!item || !reason) return;
+    setRejecting(null);
+    void applyDecision(item, 'reject', reason);
+  }
+
+  const reasonReady = rejectReason.trim().length > 0;
 
   return (
     <View style={styles.container}>
@@ -297,6 +338,47 @@ export function ConfirmGatePassScreen({ session, mode, onBack }: Props) {
           }
         />
       )}
+
+      <Modal
+        visible={rejecting != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRejecting(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Reject gate pass</Text>
+            <Text style={styles.modalHint}>
+              The confirming HOD will see this reason in the department confirm chat.
+            </Text>
+            <TextInput
+              value={rejectReason}
+              onChangeText={setRejectReason}
+              placeholder="Why is this gate pass rejected?"
+              placeholderTextColor={colors.textMuted}
+              style={styles.reasonInput}
+              multiline
+              maxLength={300}
+              autoFocus
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.modalCancel} onPress={() => setRejecting(null)}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalReject, !reasonReady && styles.btnDisabled]}
+                disabled={!reasonReady}
+                onPress={submitReject}
+              >
+                <Text style={styles.modalRejectText}>Reject</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -446,6 +528,65 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
       ...typography.body,
       color: colors.textSecondary,
       textAlign: 'center',
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.55)',
+      justifyContent: 'center',
+      padding: spacing.lg,
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    modalTitle: {
+      ...typography.title,
+      color: colors.text,
+    },
+    modalHint: {
+      ...typography.caption,
+      color: colors.textSecondary,
+    },
+    reasonInput: {
+      minHeight: 96,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      color: colors.text,
+      backgroundColor: colors.background,
+      textAlignVertical: 'top',
+      ...typography.body,
+    },
+    modalActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    modalCancel: {
+      flex: 1,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    modalCancelText: {
+      ...typography.label,
+      color: colors.text,
+    },
+    modalReject: {
+      flex: 1,
+      backgroundColor: colors.danger,
+      borderRadius: radius.md,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+    },
+    modalRejectText: {
+      ...typography.label,
+      color: colors.textOnPrimary,
     },
   });
 }

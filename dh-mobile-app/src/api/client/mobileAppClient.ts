@@ -97,7 +97,7 @@ export async function getMobileAppJson<TResponse>(
       response.status === 401
         ? 'Session expired or not authorized. Please log in again.'
         : `MobileApp request failed (${response.status}).`;
-    throw new ApiError(apiResult.messages?.[0] ?? fallback, apiResult.messages ?? undefined);
+    throw new ApiError(apiResult.messages?.[0] ?? fallback, apiResult.messages ?? undefined, response.status);
   }
 
   return result;
@@ -163,7 +163,7 @@ export async function postMobileAppJson<TResponse>(
       response.status === 401
         ? 'Session expired or not authorized. Please log in again.'
         : `MobileApp request failed (${response.status}).`;
-    throw new ApiError(apiResult.messages?.[0] ?? fallback, apiResult.messages ?? undefined);
+    throw new ApiError(apiResult.messages?.[0] ?? fallback, apiResult.messages ?? undefined, response.status);
   }
 
   return parsed;

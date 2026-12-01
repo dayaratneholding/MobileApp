@@ -477,7 +477,13 @@ export async function listGatePassesForDecision(
   eeSerialID: number,
 ): Promise<EmployeeGatePass[]> {
   const path = decision === 'confirm' ? '/ForConfirm' : '/ForApprove';
-  const result = await postMobileAppJson<unknown>(path, { EESerialID: eeSerialID });
+  let result: unknown;
+  try {
+    result = await postMobileAppJson<unknown>(path, { EESerialID: eeSerialID });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return [];
+    throw err;
+  }
   if (result && typeof result === 'object' && !Array.isArray(result)) {
     const record = result as Record<string, unknown>;
     if (field(record, 'eGatePassSerialID') != null || field(record, 'eeSerialID') != null) {
@@ -553,6 +559,7 @@ export async function decideGatePass(input: {
   eGatePassSerialID: number;
   actorEeSerialID: number;
   decision: GatePassDecision;
+  remark?: string;
 }): Promise<void> {
   const current = unwrapGatePass(await getHcmJson<unknown>(`/EGatePass/${input.eGatePassSerialID}`));
   const today = dateOnly(new Date());
@@ -568,7 +575,10 @@ export async function decideGatePass(input: {
     date,
     vehicleNumber: readText(field(current, 'vehicleNumber')) || null,
     reason: readText(field(current, 'reason')) || null,
-    remark: readText(field(current, 'remark')) || null,
+    remark:
+      input.decision === 'reject' && input.remark?.trim()
+        ? input.remark.trim()
+        : readText(field(current, 'remark')) || null,
     approvedBy: input.decision === 'approve' ? input.actorEeSerialID : nullableId(field(current, 'approvedBy')),
     approvedDate: input.decision === 'approve' ? today : apiDate(field(current, 'approvedDate')),
     confirmedBy: input.decision === 'confirm' ? input.actorEeSerialID : nullableId(field(current, 'confirmedBy')),
@@ -703,6 +713,8 @@ export type GatePassApprover = {
 export type GatePassApproverLists = {
   department: GatePassApprover[];
   all: GatePassApprover[];
+  departmentId: number | null;
+  departmentName: string;
 };
 
 async function employeeDepartmentId(eeSerialID: number): Promise<number | null> {
@@ -711,6 +723,18 @@ async function employeeDepartmentId(eeSerialID: number): Promise<number | null> 
   const department = field(record, 'deptSerialID');
   const id = readNumber(department);
   return id > 0 ? id : null;
+}
+
+async function departmentName(departmentId: number | null): Promise<string> {
+  if (!departmentId) return '';
+  try {
+    const result = await getHcmJson<unknown>(`/Departments/${departmentId}`);
+    const record = unwrapGatePass(result);
+    const name = readText(field(record, 'deptName'));
+    return name || `Department ${departmentId}`;
+  } catch {
+    return `Department ${departmentId}`;
+  }
 }
 
 function toApprover(member: ApprovalMember): GatePassApprover {
@@ -730,6 +754,7 @@ export async function listGatePassApprovers(
     employeeDepartmentId(eeSerialID).catch(() => null),
     listGatePassApprovalMembers(),
   ]);
+  const name = await departmentName(departmentId);
   const wanted = audience === 'hod' ? 'hod' : 'admin';
   const inRole = members
     .filter((member) => member.role === wanted)
@@ -741,5 +766,7 @@ export async function listGatePassApprovers(
   return {
     department,
     all: inRole,
+    departmentId,
+    departmentName: name,
   };
 }

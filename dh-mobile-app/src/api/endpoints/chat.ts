@@ -114,10 +114,16 @@ export function postGatePassNotice(
   audience: 'confirm' | 'approve',
   memberUserIds: string[],
   body: string,
+  department?: string,
 ): Promise<GroupSummary> {
   return chatRequest<GroupSummary>('/groups/notice', {
     method: 'POST',
-    body: JSON.stringify({ audience, memberUserIds, body }),
+    body: JSON.stringify({
+      audience,
+      memberUserIds,
+      body,
+      department: department?.trim() || null,
+    }),
   });
 }
 

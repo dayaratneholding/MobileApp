@@ -10,7 +10,11 @@ export function createMessageId(): string {
 
 export function isGatePassNoticeGroup(name?: string | null): boolean {
   const value = (name ?? '').trim().toLowerCase();
-  return value === 'gate pass confirm' || value === 'gate pass approve';
+  return (
+    value === 'gate pass approve' ||
+    value === 'gate pass confirm' ||
+    value.startsWith('gate pass confirm · ')
+  );
 }
 
 type GatePassNoticePass = {
@@ -43,7 +47,7 @@ export function gatePassMessageTone(
   passes: GatePassNoticePass[] | null,
 ): 'done' | 'waiting' | null {
   const group = (groupName ?? '').trim().toLowerCase();
-  const confirmGroup = group === 'gate pass confirm';
+  const confirmGroup = group === 'gate pass confirm' || group.startsWith('gate pass confirm · ');
   const approveGroup = group === 'gate pass approve';
   if (!confirmGroup && !approveGroup) return null;
 

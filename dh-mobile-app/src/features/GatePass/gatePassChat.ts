@@ -51,45 +51,76 @@ function looksLikeEmployeeId(name: string): boolean {
   return !text || text === '—' || /^\d+$/.test(text) || /^employee\s+\d+$/i.test(text);
 }
 
-async function employeeDisplayName(notice: GatePassChatNotice): Promise<string> {
-  const given = notice.employeeName.trim();
+async function employeeDisplayName(employeeName: string, eeSerialID: number): Promise<string> {
+  const given = employeeName.trim();
   if (!looksLikeEmployeeId(given)) return given;
 
   try {
-    const employee = await getEmployeeByEeSerialId(notice.eeSerialID);
+    const employee = await getEmployeeByEeSerialId(eeSerialID);
     const name = employee.fullName || employee.nameWithInitials || employee.callName || '';
     if (name.trim()) return name.trim();
   } catch {
     // The pass can still be sent with the serial id if the employee record is unavailable.
   }
 
-  return given && given !== '—' ? given : `employee ${notice.eeSerialID}`;
+  return given && given !== '—' ? given : `employee ${eeSerialID}`;
 }
 
-export async function notifyGatePassChat(notice: GatePassChatNotice): Promise<void> {
-  const lists = await listGatePassApprovers(notice.audience, notice.eeSerialID);
-  const inDepartment = await chatUserIds(lists.department);
-  const memberIds = inDepartment.length > 0 ? inDepartment : await chatUserIds(lists.all);
-  if (memberIds.length === 0) {
-    throw new Error(
-      notice.audience === 'hod'
-        ? 'No HOD users were found for this employee.'
-        : 'No admin users were found for this employee.',
-    );
-  }
-
-  const who = await employeeDisplayName(notice);
-  const ask =
-    notice.audience === 'hod'
-      ? 'Please confirm this gate pass.'
-      : 'Please approve this gate pass.';
-  const body = [
-    ask,
-    `Employee: ${who}`,
+function noticeBody(heading: string, employeeName: string, notice: GatePassChatNotice): string {
+  return [
+    heading,
+    `Employee: ${employeeName}`,
     `Date: ${notice.date || '—'}`,
     `Departure: ${notice.departureTime || '—'}`,
     `Reason: ${notice.reason || '—'}`,
   ].join('\n');
+}
 
-  await postGatePassNotice(notice.audience === 'hod' ? 'confirm' : 'approve', memberIds, body);
+async function departmentConfirmGroup(eeSerialID: number): Promise<{ department: string; memberIds: string[] }> {
+  const [employee, lists] = await Promise.all([
+    getEmployeeByEeSerialId(eeSerialID).catch(() => null),
+    listGatePassApprovers('hod', eeSerialID),
+  ]);
+  const inDepartment = await chatUserIds(lists.department);
+  const memberIds = inDepartment.length > 0 ? inDepartment : await chatUserIds(lists.all);
+  if (memberIds.length === 0) {
+    throw new Error('No HOD users were found.');
+  }
+
+  const department = employee?.deptName?.trim() || lists.departmentName.trim();
+  return { department, memberIds };
+}
+
+export async function notifyGatePassChat(notice: GatePassChatNotice): Promise<void> {
+  const who = await employeeDisplayName(notice.employeeName, notice.eeSerialID);
+
+  if (notice.audience === 'hod') {
+    const target = await departmentConfirmGroup(notice.eeSerialID);
+    await postGatePassNotice(
+      'confirm',
+      target.memberIds,
+      noticeBody('Please confirm this gate pass.', who, notice),
+      target.department,
+    );
+    return;
+  }
+
+  const lists = await listGatePassApprovers('admin', notice.eeSerialID);
+  const memberIds = await chatUserIds(lists.all);
+  if (memberIds.length === 0) {
+    throw new Error('No admin users were found for this employee.');
+  }
+
+  await postGatePassNotice('approve', memberIds, noticeBody('Please approve this gate pass.', who, notice));
+}
+
+export async function notifyGatePassRejected(notice: GatePassChatNotice): Promise<void> {
+  const who = await employeeDisplayName(notice.employeeName, notice.eeSerialID);
+  const target = await departmentConfirmGroup(notice.eeSerialID);
+  await postGatePassNotice(
+    'confirm',
+    target.memberIds,
+    noticeBody('This gate pass was rejected.', who, notice),
+    target.department,
+  );
 }

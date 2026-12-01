@@ -564,7 +564,7 @@ export function GatePassCreate({ session, editingId, onBack, onSubmit }: Props) 
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Other employees</Text>
-            <Text style={styles.hint}>The main employee is included. Enter an EEID to see employees, then add them.</Text>
+            <Text style={styles.hint}>The main employee is included. Enter an Employee Number to see employees, then add them.</Text>
             <View style={styles.memberRow}>
               <Text style={styles.memberName}>{mainName}</Text>
               <Text style={styles.memberMark}>Main</Text>
@@ -580,7 +580,7 @@ export function GatePassCreate({ session, editingId, onBack, onSubmit }: Props) 
             <TextInput
               value={peopleQuery}
               onChangeText={(value) => setPeopleQuery(value.replace(/\D/g, ''))}
-              placeholder="Enter EEID"
+              placeholder="Enter Employee Number"
               placeholderTextColor={styles.placeholder.color}
               style={styles.input}
               keyboardType="number-pad"
