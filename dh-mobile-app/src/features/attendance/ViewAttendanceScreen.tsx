@@ -2,9 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -16,7 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { getAttendancePaged } from '../../api/endpoints/attendance';
 import { getEmployeeByEeSerialId } from '../../api/endpoints/employee';
 import { getApiErrorMessage } from '../../api/client/client';
-import { TextField } from '../../components/ui/TextField';
+import { DateField } from '../../components/forms/DateField';
 import { radius, spacing, typography, type ColorPalette, type ShadowTokens } from '../../styles/theme';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useThemedStyles } from '../../theme/useThemedStyles';
@@ -26,7 +23,7 @@ import {
   formatAttendanceDate,
   formatAttendanceTime,
 } from '../../types/attendance';
-import { parseUserDateFilter, toDateKey } from '../../utils/leaveDates';
+import { toDateKey } from '../../utils/leaveDates';
 
 type Props = {
   session: AuthSession;
@@ -105,15 +102,9 @@ export function ViewAttendanceScreen({ session, onBack }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [dateFilter, setDateFilter] = useState('');
   const [appliedDate, setAppliedDate] = useState<string | null>(null);
 
   const eeSerialID = session.eESerialID ?? undefined;
-  const dateFilterHint = dateFilter.trim()
-    ? parseUserDateFilter(dateFilter)
-      ? null
-      : 'Use YYYY-MM-DD (e.g. 2026-07-24)'
-    : null;
 
   const visibleItems = useMemo(() => {
     const sorted = sortByDateDesc(allItems);
@@ -241,27 +232,12 @@ export function ViewAttendanceScreen({ session, onBack }: Props) {
     loadInitial();
   }, [loadInitial]);
 
-  const handleApplyDateFilter = async () => {
-    const trimmed = dateFilter.trim();
-    if (!trimmed) {
-      setAppliedDate(null);
-      setError('');
-      return;
-    }
-
-    const parsed = parseUserDateFilter(trimmed);
-    if (!parsed) {
-      setError('Please enter a valid date as YYYY-MM-DD (e.g. 2026-07-24).');
-      return;
-    }
-
-    Keyboard.dismiss();
+  const handlePickDate = async (value: string) => {
     setError('');
-    setDateFilter(parsed);
-    setAppliedDate(parsed);
+    setAppliedDate(value);
     setLoading(true);
     try {
-      await loadAttendance(parsed);
+      await loadAttendance(value);
     } catch (err) {
       setError(getApiErrorMessage(err));
       setAllItems([]);
@@ -271,7 +247,6 @@ export function ViewAttendanceScreen({ session, onBack }: Props) {
   };
 
   const handleClearDateFilter = () => {
-    setDateFilter('');
     setAppliedDate(null);
     setError('');
     setLoading(true);
@@ -316,46 +291,29 @@ export function ViewAttendanceScreen({ session, onBack }: Props) {
         <Text style={styles.headerSubtitle}>{subtitle}</Text>
       </LinearGradient>
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior="padding"
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
-      >
+      <View style={styles.flex}>
         <View style={styles.filters}>
-          <TextField
-            label="Filter by Date"
-            placeholder="YYYY-MM-DD"
-            value={dateFilter}
-            onChangeText={setDateFilter}
-            onSubmitEditing={handleApplyDateFilter}
-            returnKeyType="search"
+          <DateField
+            label="Filter by date"
+            value={appliedDate ?? ''}
+            onChange={handlePickDate}
+            maximumDate={new Date()}
           />
-          {dateFilterHint ? (
-            <Text style={styles.filterHint}>{dateFilterHint}</Text>
-          ) : appliedDate ? (
-            <Text style={styles.filterApplied}>
-              Showing only {appliedDate}
-            </Text>
-          ) : (
-            <Text style={styles.filterHintMuted}>
-              Showing last {LAST_N} attendance records. Enter a date to filter.
-            </Text>
-          )}
-          <View style={styles.filterActions}>
-            <Pressable style={styles.filterBtn} onPress={handleApplyDateFilter}>
-              <Text style={styles.filterBtnText}>Apply</Text>
-            </Pressable>
-            {appliedDate ? (
+          <Text style={appliedDate ? styles.filterApplied : styles.filterHintMuted}>
+            {appliedDate
+              ? `Showing only ${appliedDate}`
+              : `Showing last ${LAST_N} attendance records. Pick a date to filter.`}
+          </Text>
+          {appliedDate ? (
+            <View style={styles.filterActions}>
               <Pressable
                 style={[styles.filterBtn, styles.filterBtnClear]}
                 onPress={handleClearDateFilter}
               >
-                <Text style={[styles.filterBtnText, styles.filterBtnClearText]}>
-                  Clear
-                </Text>
+                <Text style={[styles.filterBtnText, styles.filterBtnClearText]}>Clear</Text>
               </Pressable>
-            ) : null}
-          </View>
+            </View>
+          ) : null}
         </View>
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -398,7 +356,7 @@ export function ViewAttendanceScreen({ session, onBack }: Props) {
             }
           />
         )}
-      </KeyboardAvoidingView>
+      </View>
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import { postGatePassNotice } from '../../api/endpoints/chat';
+import { getEmployeeByEeSerialId } from '../../api/endpoints/employee';
 import { listGatePassApprovers, type GatePassApprover } from '../../api/endpoints/gatePass';
 import { getAllUsers, type CoreUser } from '../../api/endpoints/users';
 
@@ -45,6 +46,26 @@ async function chatUserIds(people: GatePassApprover[]): Promise<string[]> {
   return Array.from(ids);
 }
 
+function looksLikeEmployeeId(name: string): boolean {
+  const text = name.trim();
+  return !text || text === '—' || /^\d+$/.test(text) || /^employee\s+\d+$/i.test(text);
+}
+
+async function employeeDisplayName(notice: GatePassChatNotice): Promise<string> {
+  const given = notice.employeeName.trim();
+  if (!looksLikeEmployeeId(given)) return given;
+
+  try {
+    const employee = await getEmployeeByEeSerialId(notice.eeSerialID);
+    const name = employee.fullName || employee.nameWithInitials || employee.callName || '';
+    if (name.trim()) return name.trim();
+  } catch {
+    // The pass can still be sent with the serial id if the employee record is unavailable.
+  }
+
+  return given && given !== '—' ? given : `employee ${notice.eeSerialID}`;
+}
+
 export async function notifyGatePassChat(notice: GatePassChatNotice): Promise<void> {
   const lists = await listGatePassApprovers(notice.audience, notice.eeSerialID);
   const inDepartment = await chatUserIds(lists.department);
@@ -57,7 +78,7 @@ export async function notifyGatePassChat(notice: GatePassChatNotice): Promise<vo
     );
   }
 
-  const who = notice.employeeName && notice.employeeName !== '—' ? notice.employeeName : `employee ${notice.eeSerialID}`;
+  const who = await employeeDisplayName(notice);
   const ask =
     notice.audience === 'hod'
       ? 'Please confirm this gate pass.'

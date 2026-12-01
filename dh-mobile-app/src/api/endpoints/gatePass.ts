@@ -253,12 +253,19 @@ function parseEmployeeGatePass(item: unknown, index: number): EmployeeGatePass {
   const parsedStatus = readStatus(field(record, 'eGatePassStatus'));
   const statusName = readText(field(record, 'eGatePassStatusName'));
   const serial = readNumber(field(record, 'eGatePassSerialID') ?? field(record, 'id'));
+  const personName = (value: unknown) => {
+    const text = readText(value);
+    return text && !/^\d+$/.test(text) ? text : '';
+  };
   const employeeName =
-    readText(field(record, 'eeidwithname')) ||
-    readText(field(record, 'nameWithInitials')) ||
-    readText(field(employee, 'nameWithInitials')) ||
-    readText(field(employee, 'fullName')) ||
-    readText(field(employee, 'callName'));
+    personName(field(record, 'fullName')) ||
+    personName(field(record, 'nameWithInitials')) ||
+    personName(field(record, 'employeeName')) ||
+    personName(field(record, 'eeName')) ||
+    personName(field(employee, 'fullName')) ||
+    personName(field(employee, 'nameWithInitials')) ||
+    personName(field(employee, 'callName')) ||
+    personName(field(record, 'eeidwithname'));
 
   return {
     id: readNumber(field(record, 'id')) || serial || index + 1,
