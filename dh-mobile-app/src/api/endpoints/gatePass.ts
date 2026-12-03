@@ -717,12 +717,30 @@ export type GatePassApproverLists = {
   departmentName: string;
 };
 
+function findDepartmentId(value: unknown, depth = 0): number | null {
+  if (!value || typeof value !== 'object' || depth > 4) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findDepartmentId(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const direct = readNumber(field(record, 'deptSerialID'));
+  if (direct > 0) return direct;
+  for (const nested of Object.values(record)) {
+    const found = findDepartmentId(nested, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function employeeDepartmentId(eeSerialID: number): Promise<number | null> {
+  if (!eeSerialID) return null;
   const result = await getHcmJson<unknown>(`/Employees/${eeSerialID}`);
-  const record = unwrapGatePass(result);
-  const department = field(record, 'deptSerialID');
-  const id = readNumber(department);
-  return id > 0 ? id : null;
+  return findDepartmentId(result);
 }
 
 async function departmentName(departmentId: number | null): Promise<string> {
@@ -760,8 +778,23 @@ export async function listGatePassApprovers(
     .filter((member) => member.role === wanted)
     .map(toApprover)
     .filter((person) => person.userID.length > 0 || person.eeSerialID);
+  const withDepartment = await Promise.all(
+    inRole.map(async (person) => {
+      const employeeDept = person.eeSerialID
+        ? await employeeDepartmentId(person.eeSerialID).catch(() => null)
+        : null;
+      const assigned = person.deptSerialID;
+      return {
+        ...person,
+        deptSerialID: employeeDept ?? assigned,
+        coversDepartment: (id: number) => employeeDept === id || assigned === id,
+      };
+    }),
+  );
   const department =
-    departmentId == null ? inRole : inRole.filter((person) => person.deptSerialID === departmentId);
+    departmentId == null
+      ? withDepartment
+      : withDepartment.filter((person) => person.coversDepartment(departmentId));
 
   return {
     department,

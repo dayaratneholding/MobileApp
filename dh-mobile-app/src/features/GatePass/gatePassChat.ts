@@ -87,7 +87,11 @@ async function departmentConfirmGroup(eeSerialID: number): Promise<{ department:
     throw new Error('No HOD users were found.');
   }
 
-  const department = employee?.deptName?.trim() || lists.departmentName.trim();
+  const department = lists.departmentName.trim() || employee?.deptName?.trim() || '';
+  if (!department) {
+    throw new Error('This employee has no department, so the confirm chat could not be sent.');
+  }
+
   return { department, memberIds };
 }
 
