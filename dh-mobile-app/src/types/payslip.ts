@@ -11,6 +11,7 @@ export type EmployeeDetails = {
   basicSalary?: number | null;
   bankAccNo?: string | null;
   bankName?: string | null;
+  CompanyPhone?: string | null;
 };
 
 export type PayrollPeriodItem = {

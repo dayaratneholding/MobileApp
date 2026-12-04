@@ -30,6 +30,9 @@ import type {
 } from '../../types/payslip';
 import { formatMoney } from '../../types/payslip';
 import { downloadPayslipPdf } from '../../utils/payslipPdf';
+import { sendPayslipOtp } from '../../api/endpoints/SMS';
+
+const OTP_LIFETIME_MS = 60_000;
 
 type Props = {
   session: AuthSession;
@@ -214,6 +217,32 @@ export function PayslipScreen({ session, onBack }: Props) {
   const [payslipLoading, setPayslipLoading] = useState(false);
   const [downloadLoading, setDownloadLoading] = useState(false);
   const [error, setError] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpInput, setOtpInput] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpExpiresAt, setOtpExpiresAt] = useState<number | null>(null);
+  const [otpNow, setOtpNow] = useState(0);
+  const [verifiedKey, setVerifiedKey] = useState('');
+
+  const otpSecondsLeft =
+    otp && otpExpiresAt != null
+      ? Math.max(0, Math.ceil((otpExpiresAt - otpNow) / 1000))
+      : 0;
+  const otpExpired = Boolean(otp) && otpExpiresAt != null && otpNow >= otpExpiresAt;
+
+  useEffect(() => {
+    if (!otp || otpExpiresAt == null) {
+      return;
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setOtpNow(now);
+      if (now >= otpExpiresAt) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [otp, otpExpiresAt]);
 
   const loadPayrollPeriods = useCallback(
     async (details: EmployeeDetails) => {
@@ -239,6 +268,10 @@ export function PayslipScreen({ session, onBack }: Props) {
     setSetupLoading(true);
     setError('');
     setPayslip(null);
+    setOtp('');
+    setOtpInput('');
+    setOtpExpiresAt(null);
+    setVerifiedKey('');
 
     try {
       let details: EmployeeDetails;
@@ -280,6 +313,10 @@ export function PayslipScreen({ session, onBack }: Props) {
     setSetupLoading(true);
     setError('');
     setPayslip(null);
+    setOtp('');
+    setOtpInput('');
+    setOtpExpiresAt(null);
+    setVerifiedKey('');
 
     try {
       const details = await getEmployeeByEeid(eeid, session.comSerialID);
@@ -291,6 +328,85 @@ export function PayslipScreen({ session, onBack }: Props) {
       setSetupLoading(false);
     }
   };
+
+  function payslipKey() {
+    return employee ? `${employee.eeSerialID}:${selectedPeriod}` : '';
+  }
+
+  function createOtp() {
+    const bytes = new Uint32Array(1);
+    const cryptoApi = globalThis.crypto;
+    if (cryptoApi?.getRandomValues) {
+      cryptoApi.getRandomValues(bytes);
+      return String(100000 + (bytes[0] % 900000));
+    }
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+
+  function maskedPhone(phone: string) {
+    const digits = phone.replace(/\D/g, '');
+    return digits.length >= 4 ? `••••${digits.slice(-4)}` : 'your phone';
+  }
+
+  function formatOtpCountdown(seconds: number) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    return `${minutes}:${String(rest).padStart(2, '0')}`;
+  }
+
+  async function handleSendOtp() {
+    if (!employee) {
+      setError('Employee details not loaded.');
+      return;
+    }
+    if (!selectedPeriod) {
+      setError('Please select a pay period.');
+      return;
+    }
+    if (employee.scheme == null) {
+      setError('Pay scheme not found for this employee.');
+      return;
+    }
+    const phone = employee.CompanyPhone?.trim();
+    if (!phone) {
+      setError('This employee has no company phone number, so the OTP cannot be sent.');
+      return;
+    }
+
+    const nextOtp = createOtp();
+    setOtpSending(true);
+    setError('');
+    setPayslip(null);
+    setVerifiedKey('');
+    try {
+      await sendPayslipOtp(phone, nextOtp);
+      const sentAt = Date.now();
+      setOtp(nextOtp);
+      setOtpInput('');
+      setOtpExpiresAt(sentAt + OTP_LIFETIME_MS);
+      setOtpNow(sentAt);
+    } catch (err) {
+      setOtp('');
+      setOtpExpiresAt(null);
+      setError(getApiErrorMessage(err));
+    } finally {
+      setOtpSending(false);
+    }
+  }
+
+  async function handleConfirmOtp() {
+    if (!otp || otpExpiresAt == null || Date.now() >= otpExpiresAt) {
+      setOtpNow(Date.now());
+      setError('This OTP has expired. Tap Resend OTP.');
+      return;
+    }
+    if (otpInput.trim() !== otp) {
+      setError('That OTP is not correct.');
+      return;
+    }
+    setError('');
+    await handleLoadPayslip();
+  }
 
   const handleLoadPayslip = async () => {
     if (!employee) {
@@ -322,6 +438,10 @@ export function PayslipScreen({ session, onBack }: Props) {
         dataSet: 1,
       });
       setPayslip(result);
+      setVerifiedKey(payslipKey());
+      setOtp('');
+      setOtpInput('');
+      setOtpExpiresAt(null);
     } catch (err) {
       setPayslip(null);
       setError(getApiErrorMessage(err));
@@ -419,20 +539,60 @@ export function PayslipScreen({ session, onBack }: Props) {
               <PayPeriodPicker
                 periods={periods}
                 selected={selectedPeriod}
-                onSelect={setSelectedPeriod}
+                onSelect={(period) => {
+                  setSelectedPeriod(period);
+                  setPayslip(null);
+                  setOtp('');
+                  setOtpInput('');
+                  setOtpExpiresAt(null);
+                  setVerifiedKey('');
+                }}
               />
             )}
 
-            <Button
-              label={payslipLoading ? 'Loading payslip…' : 'View Payslip'}
-              onPress={handleLoadPayslip}
-              loading={payslipLoading}
-            />
+            {otp && otpExpired ? (
+              <>
+                <Text style={styles.expiredHint}>This OTP has expired.</Text>
+                <Button
+                  label={otpSending ? 'Sending OTP…' : 'Resend OTP'}
+                  onPress={handleSendOtp}
+                  loading={otpSending}
+                />
+              </>
+            ) : otp ? (
+              <>
+                <Text style={styles.cardHint}>
+                  Enter the OTP sent to {maskedPhone(employee?.CompanyPhone ?? '')}. It
+                  expires in {formatOtpCountdown(otpSecondsLeft)}.
+                </Text>
+                <TextField
+                  label="OTP"
+                  placeholder="6-digit code"
+                  value={otpInput}
+                  onChangeText={setOtpInput}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+                <Button
+                  label={payslipLoading ? 'Loading payslip…' : 'Confirm and view payslip'}
+                  onPress={handleConfirmOtp}
+                  loading={payslipLoading}
+                  disabled={otpInput.trim().length !== 6}
+                />
+              </>
+            ) : (
+              <Button
+                label={otpSending ? 'Sending OTP…' : 'Send OTP'}
+                onPress={handleSendOtp}
+                loading={otpSending}
+                disabled={verifiedKey === payslipKey() && Boolean(payslip)}
+              />
+            )}
           </View>
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-          {payslip ? (
+          {verifiedKey === payslipKey() && payslip ? (
             <PayslipCard
               payslip={payslip}
               onDownload={handleDownloadPayslip}
@@ -512,6 +672,11 @@ function createStyles(colors: ColorPalette, shadow: ShadowTokens) {
   cardHint: {
     ...typography.caption,
     color: colors.textMuted,
+    marginBottom: spacing.md,
+  },
+  expiredHint: {
+    ...typography.caption,
+    color: colors.danger,
     marginBottom: spacing.md,
   },
   loader: {

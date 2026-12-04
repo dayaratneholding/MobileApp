@@ -33,7 +33,13 @@ function parseEmployee(record: Record<string, unknown>): EmployeeDetails {
       record.basicSalary != null ? Number(record.basicSalary) : null,
     bankAccNo: typeof record.bankAccNo === 'string' ? record.bankAccNo : null,
     bankName: typeof record.bankName === 'string' ? record.bankName : null,
+    CompanyPhone: readPhone(record),
   };
+}
+
+function readPhone(record: Record<string, unknown>): string | null {
+  const value = record.companyPhone ?? record.CompanyPhone ?? record.phone1 ?? record.Phone1;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function parseEmployeeResponse(result: unknown): EmployeeDetails {
