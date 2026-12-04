@@ -13,7 +13,8 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
-import { enrollFace, getFaceAttendance, getFaceEnrollment, markFaceAttendance } from '../../api/endpoints/face';
+import { getEmployeeByEeSerialId } from '../../api/endpoints/employee';
+import { enrollFace, getFaceAttendance, getFaceEnrollment, markFaceAttendance, recognizeFace } from '../../api/endpoints/face';
 import { getApiErrorMessage } from '../../api/client/client';
 import { Button } from '../../components/ui/Button';
 import { radius, spacing, typography, type ColorPalette, type ShadowTokens } from '../../styles/theme';
@@ -58,6 +59,15 @@ function formatUtcStamp(value: string): string {
 }
 
 const MAX_FACE_TRIES = 3;
+const WRONG_PERSON_MESSAGE = 'You are not the real one. Please try again.';
+
+function sameEmployeeId(recognizedId: string, expectedIds: Array<number | null | undefined>): boolean {
+  const recognized = recognizedId.trim();
+  if (!recognized) {
+    return false;
+  }
+  return expectedIds.some((id) => id != null && recognized === String(id));
+}
 
 function isRetryableFaceError(message: string): boolean {
   return /face|match|detect|camera|person|signature|clear/i.test(message);
@@ -172,6 +182,7 @@ export function FaceCheckInScreen({ session, onBack }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
   const employeeId = session.eESerialID ?? null;
+  const [loginEeid, setLoginEeid] = useState<number | null>(null);
   const [enrollment, setEnrollment] = useState<FaceEnrollment | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [todayRecords, setTodayRecords] = useState<AttendanceRecord[]>([]);
@@ -194,16 +205,18 @@ export function FaceCheckInScreen({ session, onBack }: Props) {
     setBusy('status');
     setError('');
     try {
-      const [status, attendance] = await Promise.all([
+      const [status, attendance, employee] = await Promise.all([
         getFaceEnrollment(session.comSerialID, employeeId),
         getFaceAttendance({
           companyId: session.comSerialID,
           employeeId,
           attendanceDate: todayKey(),
         }),
+        getEmployeeByEeSerialId(employeeId).catch(() => null),
       ]);
       setEnrollment(status);
       setTodayRecords(attendance);
+      setLoginEeid(employee?.eeid ?? null);
     } catch (err) {
       setEnrollment(null);
       setError(getApiErrorMessage(err));
@@ -254,9 +267,23 @@ export function FaceCheckInScreen({ session, onBack }: Props) {
     setBusy('mark');
     setCameraStatus('Checking face...');
     try {
+      if (!employeeId) {
+        throw new Error('Employee ID was not found in this session.');
+      }
       const location = locationRef.current;
       if (!location) {
         throw new Error('Phone location was not ready. Allow location and try again.');
+      }
+      const recognized = await recognizeFace({
+        photo,
+        companyId: session.comSerialID,
+      });
+      const recognizedId = String(recognized.employee_id ?? '').trim();
+      if (recognized.matched === false || !recognizedId) {
+        throw new Error(recognized.message?.trim() || 'Face was not recognized. Please try again.');
+      }
+      if (!sameEmployeeId(recognizedId, [employeeId, loginEeid])) {
+        throw new Error(WRONG_PERSON_MESSAGE);
       }
       const result = await markFaceAttendance({
         photo,
@@ -264,12 +291,13 @@ export function FaceCheckInScreen({ session, onBack }: Props) {
         punchedAt,
         location,
       });
+      if (!sameEmployeeId(String(result.employee_id ?? ''), [employeeId, loginEeid])) {
+        throw new Error(WRONG_PERSON_MESSAGE);
+      }
       setPunch(result);
       setFaceAttempt(0);
       setShowCamera(false);
-      if (employeeId && result.employee_id === String(employeeId)) {
-        setTodayRecords((current) => [result, ...current.filter((item) => item.id !== result.id)]);
-      }
+      setTodayRecords((current) => [result, ...current.filter((item) => item.id !== result.id)]);
       setBusy(null);
     } catch (err) {
       const message = getApiErrorMessage(err);
@@ -284,7 +312,7 @@ export function FaceCheckInScreen({ session, onBack }: Props) {
       setError(message);
       setBusy(null);
     }
-  }, [employeeId, faceAttempt, session.comSerialID]);
+  }, [employeeId, faceAttempt, loginEeid, session.comSerialID]);
 
   const handleMark = async () => {
     if (!enrollment?.enrolled) {

@@ -183,3 +183,12 @@ export async function verifyFace(input: {
     employee_id: String(input.employeeId),
   });
 }
+
+export async function recognizeFace(input: {
+  photo: FacePhoto;
+  companyId: number;
+}): Promise<FaceMatch> {
+  return uploadFace<FaceMatch>('/api/v1/faces/recognize', input.photo, {
+    company_id: String(input.companyId),
+  });
+}
